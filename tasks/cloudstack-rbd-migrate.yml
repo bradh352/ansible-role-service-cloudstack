@@ -1,0 +1,25 @@
+---
+# Operator tool only: installed for manual use, never run by the role.
+- name: "RBD-MIGRATE: APT: Install components for the migration tool"
+  ansible.builtin.apt:
+    pkg:
+      - "python3-pymysql"
+      - "python3-rados"
+      - "python3-rbd"
+    state: present
+
+- name: "RBD-MIGRATE: Install the migration tool"
+  ansible.builtin.copy:
+    src: cloudstack-rbd-migrate.py
+    dest: /usr/local/sbin/cloudstack-rbd-migrate
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: "RBD-MIGRATE: Create the journal directory"
+  ansible.builtin.file:
+    path: /var/log/cloudstack-rbd-migrate
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"

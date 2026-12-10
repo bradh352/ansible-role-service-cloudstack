@@ -433,6 +433,66 @@ on, since it means this node's clock disagrees with the one that wrote it.
 Deletion arithmetic is only as trustworthy as the clock behind it, so the
 management nodes must have working NTP.
 
+## Moving volumes between RBD primary pools
+
+CloudStack can't move an RBD volume between primary pools once storage tags
+are in play.  `migrateVolume` refuses when the destination pool's tags don't
+match the volume's offering.  Changing a compute offering's tags is refused
+while a volume using it sits on a pool without the new tags.  And the planner
+reuses a Ready volume's existing pool without re-checking tags, so a disk stays
+wherever it was first created.
+
+The role installs `/usr/local/sbin/cloudstack-rbd-migrate` on management nodes
+to do the move underneath CloudStack: `rbd migration` copies the image, then
+the volume's `pool_id` is repointed (and `last_pool_id` set to the old pool).
+It is never run by the role.  Run it as root on a management node that is also
+a Ceph admin node.  The DB password comes from `$CS_DB_PASSWORD` or a prompt,
+never from the command line.
+
+```
+read -rs CS_DB_PASSWORD; export CS_DB_PASSWORD
+cloudstack-rbd-migrate inventory
+cloudstack-rbd-migrate relocate --dest-pool vm-images-ec62 --source-pool vm-images --dry-run
+cloudstack-rbd-migrate relocate --dest-pool vm-images-ec62 --source-pool vm-images --yes --keep-going
+cloudstack-rbd-migrate relocate --dest-pool vm-images-ec62 --vm <name|uuid> --live
+```
+
+Each run writes a journal and a live `status.txt`
+(`watch -n2 cat /var/log/cloudstack-rbd-migrate/status.txt`).
+
+What it will and won't do:
+
+- **One row per UPDATE.**  The only write to the CloudStack DB is
+  `UPDATE volumes SET pool_id, last_pool_id`.  Its WHERE clause matches the
+  volume's id, uuid, path, pool, attached VM, state and not-removed, all
+  re-read just before the move.  It commits only if exactly one row changed.
+  `--dry-run` runs the same WHERE as a count for every planned volume and
+  refuses if any doesn't match exactly one row.
+- **Project and Kubernetes VMs are protected.**  They are listed
+  (`--list-protected`) but only moved one per run, named with `--vm`.
+  Everything else is treated as a developer VM that may be stopped and moved
+  in bulk.
+- **Snapshots block a move** unless `--delete-snapshots` is given.  That flag
+  deletes the VM and volume snapshots through the CloudStack API first, never
+  touches protected VMs, and `--dry-run` lists what it would delete.
+- **Template clones are flattened** (when they have no snapshots), so they
+  stop depending on a template copy in the old pool.  Then they are
+  `rbd sparsify`'d to give back the zero-filled objects flattening creates.
+- **Downtime.**  By default the VM is stopped for the whole copy (measured at
+  about 1.2 GB/s end to end).  With `--live` it is stopped only long enough to
+  link the image and repoint the row (about 15 s plus boot), then started on
+  the destination image while `rbd migration execute` copies underneath it.
+  Until the copy finishes, librbd reads through to the old image for anything
+  not yet copied.
+- **Failure handling.**  Any failure before the VM is started on the new image
+  aborts the migration and checks that the source is back exactly as it was.
+  With `--live`, a failure after the VM has started is never aborted: abort
+  would discard what the VM has written.  The VM keeps running and the message
+  gives the `rbd migration execute` / `commit` commands to finish by hand.  If
+  an abort itself fails, the VM is left stopped and the run says so.
+
+Its tests run without Ceph or a database: `python3 tests/test_cloudstack_rbd_migrate.py`.
+
 ## Troubleshooting / Research
 
 Secondary storage requires HTTPS, so you may get a network error unless TLS is configured properly as per https://www.shapeblue.com/securing-cloudstack-4-11-with-https-tls/

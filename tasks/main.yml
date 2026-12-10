@@ -95,6 +95,10 @@
   ansible.builtin.include_tasks: "cloudstack-api.yml"
   when: inventory_hostname in groups["cloudstack_mgmt"]
 
+- name: Install the RBD volume migration tool
+  ansible.builtin.include_tasks: "cloudstack-rbd-migrate.yml"
+  when: inventory_hostname in groups["cloudstack_mgmt"]
+
 - name: Sync users/projects from LDAP
   ansible.builtin.include_tasks: "cloudstack-ldapsync.yml"
   when: inventory_hostname in groups["cloudstack_mgmt"] and cloudstack_saml_enable
