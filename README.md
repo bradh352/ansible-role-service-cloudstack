@@ -41,7 +41,23 @@ database is always `cloud_usage`.  There is no ability to change these.
 
 ### Variables used by both Management and Hypervisor nodes
 
-- `cloudstack_version`: Release series to use. E.g. 4.20
+- `cloudstack_version`: Release series to use. E.g. 4.20. Ignored when
+  `cloudstack_apt_repo` is set.
+- `cloudstack_apt_repo`: Optional. URL of an apt repository of local CloudStack
+  builds, e.g. `http://apt.example.com/ubuntu-noble-cloudstack`.
+  It **replaces** download.cloudstack.org in
+  `/etc/apt/sources.list.d/cloudstack.sources`, so an upstream release is never
+  installed over the local build (an upstream `4.22.1.2` sorts above
+  `4.22.1.1-local.N`). The repository is unsigned and added as
+  `Trusted: yes`. `cloudstack_apt_suite` defaults to the release codename,
+  `cloudstack_apt_component` to `main`.
+- `cloudstack_package_version`: Optional. Hold every `cloudstack-*` package at
+  this exact version, e.g. `4.22.1.1-local.144~noble`, with an apt
+  pin (`/etc/apt/preferences.d/cloudstack.pref`, priority 1001). The packages
+  are installed with `state: latest`, so without a pin a playbook run installs
+  whatever is newest in the repository, on every host. With it, publishing a
+  build changes nothing until this variable does. Setting a lower version rolls
+  back (the install allows the downgrade). Unset removes the pin.
 
 ### Variables used only by KVM hypervisor nodes
 

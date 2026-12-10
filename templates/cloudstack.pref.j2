@@ -1,0 +1,6 @@
+# Managed by ansible (service_cloudstack, cloudstack_package_version).
+# Hold every CloudStack package at this exact version. 1001 also lets apt move
+# back down to it, so lowering the variable rolls the hosts back.
+Package: cloudstack-*
+Pin: version {{ cloudstack_package_version }}
+Pin-Priority: 1001

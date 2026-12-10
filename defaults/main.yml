@@ -1,5 +1,14 @@
 ---
 cloudstack_db_user: cloudstack
+
+# --- Packages ---------------------------------------------------------------
+# Empty uses download.cloudstack.org for cloudstack_version. A URL replaces it
+# with an unsigned (trusted) repository of local builds; see the README.
+cloudstack_apt_repo: ""
+cloudstack_apt_component: "main"
+# Empty installs the newest version in the repository. A version holds every
+# cloudstack-* package at exactly that version.
+cloudstack_package_version: ""
 cloudstack_cpu_overprovision: 4
 cloudstack_mem_overprovision: 1.25
 cloudstack_disk_overprovision: 10

@@ -1,11 +1,18 @@
 ---
+# One host at a time: the package's prerm stops the agent and its postinst
+# starts it, so an upgrade restarts the agent there and then, ahead of the
+# throttled cloudstack_agent_restart handler. In parallel that would drop every
+# agent at once (see libvirt_restart in handlers/main.yml).
 - name: "APT: Install cloudstack-agent"
+  throttle: 1
   ansible.builtin.apt:
     pkg:
       - "cloudstack-agent"
       - "ovmf"
       - "sysfsutils"
     state: latest
+    # Lowering cloudstack_package_version rolls back; apt must be allowed to downgrade.
+    allow_downgrade: "{{ cloudstack_package_version | default('') | length > 0 }}"
   notify: cloudstack_agent_restart
 
 - name: Create the cloudstack user
