@@ -3,11 +3,45 @@
   ansible.builtin.apt:
     pkg:
       - "cloudstack-management"
-      - "cloudstack-usage"
       - "netcat-openbsd"
       - "nginx"
     state: latest
+    # Lowering cloudstack_package_version rolls back; apt must be allowed to downgrade.
+    allow_downgrade: "{{ cloudstack_package_version | default('') | length > 0 }}"
   notify: cloudstack_mgmt_restart
+
+- name: "APT: Install cloudstack-usage"
+  ansible.builtin.apt:
+    pkg: "cloudstack-usage"
+    state: latest
+    allow_downgrade: "{{ cloudstack_package_version | default('') | length > 0 }}"
+  when: cloudstack_usage_enabled | bool
+
+# With the usage server off, the cloud_usage database and its grants
+# below stay either way: the management server's schema upgrades alter its
+# tables, so an upgrade fails without it.
+#
+# The package's postinst replaces its db.properties and key conffiles with
+# links to the management server's files, and dpkg follows those links when
+# it deletes conffiles. Purging it deleted /etc/cloudstack/management/
+# db.properties, so the management server could not start. Unlink both first,
+# and remove without purging so dpkg never deletes conffiles at all.
+- name: "Unlink the usage server's links to the management server's files"
+  ansible.builtin.shell: |
+    set -e
+    for f in /etc/cloudstack/usage/db.properties /etc/cloudstack/usage/key; do
+      if [ -L "$f" ]; then rm -f -- "$f"; echo "unlinked $f"; fi
+    done
+  register: usage_unlink
+  changed_when: usage_unlink.stdout | length > 0
+  when: not cloudstack_usage_enabled | bool
+
+- name: "APT: Remove cloudstack-usage"
+  ansible.builtin.apt:
+    pkg: "cloudstack-usage"
+    state: absent
+    purge: false
+  when: not cloudstack_usage_enabled | bool
 
 - name: "Determine mariadb unix socket path"
   ansible.builtin.set_fact:
@@ -156,9 +190,7 @@
   ansible.builtin.service:
     name: "{{ item }}"
     state: stopped
-  with_items:
-    - "cloudstack-management"
-    - "cloudstack-usage"
+  with_items: "{{ ['cloudstack-management'] + (['cloudstack-usage'] if cloudstack_usage_enabled | bool else []) }}"
   when: db_config.changed or not db_file.stat.exists or cloudstack_db_info.databases["cloud"].tables == 0
 
 - name: Determine which node to use to set up cloudstack database
@@ -250,16 +282,19 @@
     cloudstack_db_info.databases["cloud"].tables == 0) and inventory_hostname != cloudstack_bootstrap_node|default("")
   throttle: 1
   ansible.builtin.script: "cloudstack_mgmt_start.sh 1"
+
 - name: "Link Usage Key"
   ansible.builtin.file:
     src: /etc/cloudstack/management/key
     dest: /etc/cloudstack/usage/key
     state: link
+  when: cloudstack_usage_enabled | bool
 
 - name: "Ensure Usage server is started"
   ansible.builtin.service:
     name: cloudstack-usage
     state: started
+  when: cloudstack_usage_enabled | bool
 
 - name: "Ensure /etc/nginx/sites-enabled/default is deleted"
   ansible.builtin.file:

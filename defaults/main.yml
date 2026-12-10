@@ -1,5 +1,14 @@
 ---
 cloudstack_db_user: cloudstack
+
+# --- Packages ---------------------------------------------------------------
+# Empty uses download.cloudstack.org for cloudstack_version. A URL replaces it
+# with an unsigned (trusted) repository of local builds; see the README.
+cloudstack_apt_repo: ""
+cloudstack_apt_component: "main"
+# Empty installs the newest version in the repository. A version holds every
+# cloudstack-* package at exactly that version.
+cloudstack_package_version: ""
 cloudstack_cpu_overprovision: 4
 cloudstack_mem_overprovision: 1.25
 cloudstack_disk_overprovision: 10
@@ -28,6 +37,22 @@ cloudstack_drs_algorithm: "balanced"
 # firstfitleastconsumed.  "balancedweighted" needs apache/cloudstack#14109
 # (milestone 24.0).
 cloudstack_vm_allocation_algorithm: ""
+#
+# drs.imbalance -- DRS migrates when a cluster's imbalance is above 1 minus
+# this, so higher migrates sooner (1.0 allows no imbalance). Stock is 0.4.
+cloudstack_drs_imbalance: "0.75"
+
+# Install and run the usage server (cloudstack-usage) and set
+# enable.usage.server. Turn it off if nothing reads usage records: its
+# cloud_usage tables grow without bound. With it off the package is removed (not
+# purged), but the cloud_usage database is still created, since schema upgrades
+# need it.
+cloudstack_usage_enabled: true
+
+# Other global settings, as a list of {key, val, optional}. optional: true
+# skips a setting the management server does not have (one added by a newer
+# build); without it, a setting the server does not have fails the play.
+cloudstack_extra_config: []
 
 # VM-tier memory protection reconciler (see tasks/cloudstack-vm-protect.yml).
 # On a KVM host under memory pressure, reclaim and the OOM killer hit every VM
@@ -75,6 +100,7 @@ cloudstack_protect_interval: "90s"
 # saturation structurally impossible rather than merely less frequent. Raising
 # the agent's workers WITHOUT raising the budget by more makes it likelier.
 cloudstack_agent_workers: 30            # agent.properties `workers`, was 5 (package default)
+cloudstack_agent_guest_network_device: ""   # agent.properties `guest.network.device`; empty leaves it as set at host add
 libvirt_max_client_requests: 40         # was 5 (libvirt default); MUST exceed agent workers
 libvirt_max_workers: 50                 # was 20 (libvirt default); MUST exceed the above
 # Keepalive budget = interval x count. Default 5 x 5 = 30s. This is the second,
@@ -83,6 +109,23 @@ libvirt_max_workers: 50                 # was 20 (libvirt default); MUST exceed 
 # cron storm that briefly starves the agent's event loop.
 libvirt_keepalive_interval: 10
 libvirt_keepalive_count: 18
+
+# Ceph operation timeouts, written to agent.properties as `rados.osd.op.timeout`
+# and `rados.mon.op.timeout`. librados leaves both unset, which means a single
+# operation waits forever. A completion that never arrives parks the agent thread
+# that issued it for the life of the process, and because the agent runs a host's
+# storage commands in sequence, every command queued behind it stops with it.
+#
+# These bound ONE operation, not a whole request, so a long running copy or
+# flatten is made up of many operations that are each well inside the limit.
+#
+# 0 leaves the option unset and keeps the librados behaviour, which is the
+# upstream default. Set them per environment; 60 and 30 are reasonable starting
+# points on a healthy cluster.
+#
+# Requires apache/cloudstack#14199 (agent side); older agents ignore the keys.
+cloudstack_rados_osd_op_timeout: 0      # seconds; a single Ceph OSD operation
+cloudstack_rados_mon_op_timeout: 0      # seconds; a single Ceph monitor operation
 
 cloudstack_saml_enable: false
 cloudstack_saml_user_attribute: "uid"
@@ -94,6 +137,8 @@ cloudstack_saml_attr_email: "mail"
 cloudstack_saml_attr_group: "cn"
 cloudstack_saml_attr_group_members: "uniqueMember"
 cloudstack_saml_ignore_cloudstack_users:
+  - "admin"
+cloudstack_saml_ignore_projects: []
 # Days an account must stay disabled before it is deleted, destroying every VM
 # and volume it owns.  0 never deletes, which is the default: disabling is what
 # stops a departing user's resources being destroyed, and deletion is the
@@ -107,8 +152,6 @@ cloudstack_saml_max_disable_percent: 25
 # any percentage low enough to catch a bulk expiry also blocks routine deletion.
 # 0 disables.
 cloudstack_saml_max_delete_per_run: 5
-  - "admin"
-cloudstack_saml_ignore_projects: []
 cloudstack_saml_project_groups: []
 cloudstack_saml_admin_groups: []
 cloudstack_saml_network_groups: {}

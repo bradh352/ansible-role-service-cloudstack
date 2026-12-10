@@ -9,7 +9,9 @@
     url: https://download.cloudstack.org/release.asc
     dest: /etc/apt/trusted.gpg.d/cloudstack.asc
     mode: "644"
-  when: not keyring_exists.stat.exists
+  when:
+    - cloudstack_apt_repo | default('') | length == 0
+    - not keyring_exists.stat.exists
   register: keyring
 
 - name: "APT: Import Key"
@@ -24,10 +26,52 @@
     mode: "644"
   register: repo
 
+# With cloudstack_package_version set, the package tasks' "state: latest" means
+# that version, so a newer build published to the repository is not installed
+# until the variable changes.
+- name: "APT: Pin the cloudstack packages"
+  ansible.builtin.template:
+    src: cloudstack.pref.j2
+    dest: /etc/apt/preferences.d/cloudstack.pref
+    owner: root
+    mode: "644"
+  when: cloudstack_package_version | default('') | length > 0
+  register: pin
+
+- name: "APT: Remove the cloudstack package pin"
+  ansible.builtin.file:
+    path: /etc/apt/preferences.d/cloudstack.pref
+    state: absent
+  when: cloudstack_package_version | default('') | length == 0
+  register: unpin
+
 - name: "APT: Update cache"
   ansible.builtin.apt:
     update_cache: true
-  when: repo.changed
+  when: repo.changed or pin.changed or unpin.changed
+
+# A pin on a version the repository does not have is ignored by apt, which then
+# installs the newest version instead -- the opposite of what the pin is for.
+- name: "APT: Check the pinned cloudstack version is available"
+  # apt-cache show exits 0 for a version it does not have, so match madison.
+  ansible.builtin.shell: |
+    apt-cache madison cloudstack-common | awk -F'|' -v v="$PIN" '{ gsub(/ /, "", $2) } $2 == v { f = 1 } END { exit !f }'
+  environment:
+    PIN: "{{ cloudstack_package_version }}"
+  changed_when: false
+  failed_when: false
+  register: pin_available
+  when: cloudstack_package_version | default('') | length > 0
+
+- name: "APT: Fail if the pinned cloudstack version is not available"
+  ansible.builtin.fail:
+    msg: >-
+      cloudstack_package_version is {{ cloudstack_package_version }}, but no
+      configured repository has cloudstack-common at that version. Publish it
+      first, or correct the variable.
+  when:
+    - cloudstack_package_version | default('') | length > 0
+    - pin_available.rc != 0
 
 - name: Configure for Cloudstack Management
   ansible.builtin.include_tasks: "cloudstack-mgmt.yml"
@@ -49,6 +93,10 @@
 
 - name: Configure via CloudMonkey
   ansible.builtin.include_tasks: "cloudstack-api.yml"
+  when: inventory_hostname in groups["cloudstack_mgmt"]
+
+- name: Install the RBD volume migration tool
+  ansible.builtin.include_tasks: "cloudstack-rbd-migrate.yml"
   when: inventory_hostname in groups["cloudstack_mgmt"]
 
 - name: Sync users/projects from LDAP

@@ -1,11 +1,18 @@
 ---
+# One host at a time: the package's prerm stops the agent and its postinst
+# starts it, so an upgrade restarts the agent there and then, ahead of the
+# throttled cloudstack_agent_restart handler. In parallel that would drop every
+# agent at once (see libvirt_restart in handlers/main.yml).
 - name: "APT: Install cloudstack-agent"
+  throttle: 1
   ansible.builtin.apt:
     pkg:
       - "cloudstack-agent"
       - "ovmf"
       - "sysfsutils"
     state: latest
+    # Lowering cloudstack_package_version rolls back; apt must be allowed to downgrade.
+    allow_downgrade: "{{ cloudstack_package_version | default('') | length > 0 }}"
   notify: cloudstack_agent_restart
 
 - name: Create the cloudstack user
@@ -130,6 +137,24 @@
     # nothing at all - not even health checks - and the management server blocks
     # on it until the 1800s command timeout.
     - { key: "workers", val: "{{ cloudstack_agent_workers }}" }
+    # Bound a single Ceph operation so that one that never completes cannot park
+    # an agent thread, and with it every storage command queued behind it for
+    # this host. 0 leaves the option unset (librados waits forever).
+    - { key: "rados.osd.op.timeout", val: "{{ cloudstack_rados_osd_op_timeout }}" }
+    - { key: "rados.mon.op.timeout", val: "{{ cloudstack_rados_mon_op_timeout }}" }
+    # With the RBD heartbeat (apache/cloudstack#14320), a host whose heartbeat
+    # write times out reboots itself by default. On hyperconverged hosts a
+    # Ceph-wide slowdown would then reboot every host at once, so don't.
+    # Heartbeats and HA detection are unaffected.
+    - { key: "reboot.host.and.alert.management.on.heartbeat.timeout", val: "false" }
+  notify: cloudstack_agent_restart
+
+- name: "cloudstack agent guest network device"
+  ansible.builtin.lineinfile:
+    path: /etc/cloudstack/agent/agent.properties
+    regexp: "^#?guest\\.network\\.device ?= ?.*"
+    line: "guest.network.device={{ cloudstack_agent_guest_network_device }}"
+  when: cloudstack_agent_guest_network_device | length > 0
   notify: cloudstack_agent_restart
 
 - name: "See if cloudstack TLS key has been created"

@@ -1,3 +1,14 @@
+{% if cloudstack_apt_repo | default('') | length > 0 %}
+# Cloudstack repository list: local builds (cloudstack_apt_repo).
+# Replaces download.cloudstack.org, so an upstream release is never installed
+# over the local build.
+X-Repolib-Name: Cloudstack
+Types: deb
+URIs: {{ cloudstack_apt_repo }}
+Suites: {{ cloudstack_apt_suite | default(ansible_facts['distribution_release'], true) }}
+Components: {{ cloudstack_apt_component | default('main', true) }}
+Trusted: yes
+{% else %}
 # Cloudstack repository list
 # https://download.cloudstack.org/ubuntu
 X-Repolib-Name: Cloudstack
@@ -6,3 +17,4 @@ URIs: https://download.cloudstack.org/{{ ansible_facts['distribution']|lower }}
 Suites: {{ ansible_facts['distribution_release'] }}
 Components: {{ cloudstack_version }}
 Signed-By: /etc/apt/trusted.gpg.d/cloudstack.asc
+{% endif %}

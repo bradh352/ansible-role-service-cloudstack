@@ -1,15 +1,35 @@
 ---
-# NOTE: the name does partial matches, so we have to filter with jq for an exact match
+# Set one global setting. cmk_config_optional (default false) skips a setting
+# the management server does not have, e.g. one added by a newer build;
+# otherwise a missing setting fails the play.
+#
+# NOTE: the name does partial matches, so we have to filter with jq for an exact
+# match. A setting the server does not have prints the marker; one that exists
+# prints its value exactly as before (an unset value prints "null").
 - name: "Get Configuration: {{ cmk_config_key }}"
   ansible.builtin.shell: |
-    cmk list configurations name={{ cmk_config_key }} | jq -r '.configuration[] | select(.name=="{{ cmk_config_key }}").value'
+    cmk list configurations name={{ cmk_config_key }} | jq -r --arg k '{{ cmk_config_key }}' '[(.configuration // [])[] | select(.name == $k)] | if length == 0 then "__CMK_CONFIG_MISSING__" else .[0].value end'
   changed_when: false
   register: cmk
 
+- name: "Fail on unknown configuration: {{ cmk_config_key }}"
+  when:
+    - cmk.stdout == "__CMK_CONFIG_MISSING__"
+    - not (cmk_config_optional | default(false) | bool)
+  ansible.builtin.fail:
+    msg: >-
+      The management server has no setting named {{ cmk_config_key }}. Check
+      the name, or mark it optional if it only exists in some builds.
+
 - name: "Set Configuration: {{ cmk_config_key }} = {{ cmk_config_val }}"
-  when: cmk.stdout | string != cmk_config_val | string
+  when:
+    - cmk.stdout != "__CMK_CONFIG_MISSING__"
+    - cmk.stdout | string != cmk_config_val | string
   ansible.builtin.command: "cmk update configuration name={{ cmk_config_key }} value={{ cmk_config_val }}"
+
 - name: "Track if configuration changed"
-  when: cmk.stdout | string != cmk_config_val | string
+  when:
+    - cmk.stdout != "__CMK_CONFIG_MISSING__"
+    - cmk.stdout | string != cmk_config_val | string
   ansible.builtin.set_fact:
     cmk_config_changed: true

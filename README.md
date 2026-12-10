@@ -41,10 +41,31 @@ database is always `cloud_usage`.  There is no ability to change these.
 
 ### Variables used by both Management and Hypervisor nodes
 
-- `cloudstack_version`: Release series to use. E.g. 4.20
+- `cloudstack_version`: Release series to use. E.g. 4.20. Ignored when
+  `cloudstack_apt_repo` is set.
+- `cloudstack_apt_repo`: Optional. URL of an apt repository of local CloudStack
+  builds, e.g. `http://apt.example.com/ubuntu-noble-cloudstack`.
+  It **replaces** download.cloudstack.org in
+  `/etc/apt/sources.list.d/cloudstack.sources`, so an upstream release is never
+  installed over the local build (an upstream `4.22.1.2` sorts above
+  `4.22.1.1-local.N`). The repository is unsigned and added as
+  `Trusted: yes`. `cloudstack_apt_suite` defaults to the release codename,
+  `cloudstack_apt_component` to `main`.
+- `cloudstack_package_version`: Optional. Hold every `cloudstack-*` package at
+  this exact version, e.g. `4.22.1.1-local.144~noble`, with an apt
+  pin (`/etc/apt/preferences.d/cloudstack.pref`, priority 1001). The packages
+  are installed with `state: latest`, so without a pin a playbook run installs
+  whatever is newest in the repository, on every host. With it, publishing a
+  build changes nothing until this variable does. Setting a lower version rolls
+  back (the install allows the downgrade). Unset removes the pin.
 
 ### Variables used only by KVM hypervisor nodes
 
+- `cloudstack_agent_guest_network_device`: `guest.network.device` in
+  `agent.properties`. Default empty, which leaves the value
+  `cloudstack-setup-agent` wrote when the host was added. The agent won't start
+  if this names neither a bridge nor a device, so set it before removing that
+  device.
 - `cloudstack_agent_workers`: Size of the agent's request-handler pool
   (`workers` in `agent.properties`). Default 30. The CloudStack package default
   is 5, which is small enough that one blocked libvirt call can consume every
@@ -63,6 +84,17 @@ database is always `cloud_usage`.  There is no ability to change these.
   5 x 5 = 30s). The agent connects over a local unix socket, so this is not
   detecting network partitions — it only decides how long a busy agent event
   loop may go unanswered before libvirtd closes the connection.
+
+- `cloudstack_rados_osd_op_timeout` / `cloudstack_rados_mon_op_timeout`: bound a
+  single Ceph operation, in seconds (`rados.osd.op.timeout` and
+  `rados.mon.op.timeout` in `agent.properties`). Both default to 0, which leaves
+  the option unset and keeps the librados behaviour of waiting forever. They
+  limit ONE operation and not a whole request, so a long running copy or flatten
+  is many operations that are each well inside the limit. An operation that never
+  completes parks the agent thread that issued it, and since the agent runs a
+  host's storage commands in sequence, everything queued behind it stops too.
+  60 and 30 are reasonable on a healthy cluster. Requires the agent-side support in
+  apache/cloudstack#14199; older agents ignore the keys.
 
 These three must satisfy
 `libvirt_max_workers > libvirt_max_client_requests > cloudstack_agent_workers`;
@@ -143,6 +175,31 @@ more makes the failure *likelier*, which is the trap the stock 5/5 pair sets.
   Setting either to a value the management server does not recognise makes
   `cmk update configuration` fail the play, so leave them at stock unless the
   deployment runs a build carrying those patches.
+- `cloudstack_drs_imbalance`: `drs.imbalance`. Default `0.75`. DRS migrates
+  when a cluster's imbalance is above 1 minus this, so a higher value migrates
+  sooner; `1.0` allows no imbalance. CloudStack's own default is `0.4`.
+- `cloudstack_usage_enabled`: Install and run the usage server
+  (`cloudstack-usage`), and set `enable.usage.server` to match. Default
+  `true`. `false` removes the package from the management servers (without
+  purging: its conffiles are links into `/etc/cloudstack/management`). The
+  `cloud_usage` database and its grants are created either way: the management
+  server's schema upgrades alter its tables, so an upgrade fails without it.
+- `cloudstack_extra_config`: Other global settings, as a list of `key`, `val`
+  and optional `optional`. Default empty. A setting the management server does
+  not have fails the play, so a misspelt name doesn't go unnoticed. With
+  `optional: true` it's skipped instead, for a setting that only exists in some
+  builds:
+  ```yaml
+  cloudstack_extra_config:
+    - { key: "max.account.cpus", val: "192" }
+    - { key: "vm.ha.restart.consider.last.host", val: "false", optional: true }
+  ```
+  As with the role's own settings, a change restarts the management servers.
+
+The role also sets `indirect.agent.lb.algorithm` to `roundrobin` and
+`indirect.agent.lb.check.interval` to `300`, so agents spread over the
+management servers in `host` and move back to their preferred one (only when
+idle) after it restarts.
 
 #### TLS related variables
 
@@ -375,6 +432,66 @@ stale snapshot.  A timestamp dated in the future is skipped rather than acted
 on, since it means this node's clock disagrees with the one that wrote it.
 Deletion arithmetic is only as trustworthy as the clock behind it, so the
 management nodes must have working NTP.
+
+## Moving volumes between RBD primary pools
+
+CloudStack can't move an RBD volume between primary pools once storage tags
+are in play.  `migrateVolume` refuses when the destination pool's tags don't
+match the volume's offering.  Changing a compute offering's tags is refused
+while a volume using it sits on a pool without the new tags.  And the planner
+reuses a Ready volume's existing pool without re-checking tags, so a disk stays
+wherever it was first created.
+
+The role installs `/usr/local/sbin/cloudstack-rbd-migrate` on management nodes
+to do the move underneath CloudStack: `rbd migration` copies the image, then
+the volume's `pool_id` is repointed (and `last_pool_id` set to the old pool).
+It is never run by the role.  Run it as root on a management node that is also
+a Ceph admin node.  The DB password comes from `$CS_DB_PASSWORD` or a prompt,
+never from the command line.
+
+```
+read -rs CS_DB_PASSWORD; export CS_DB_PASSWORD
+cloudstack-rbd-migrate inventory
+cloudstack-rbd-migrate relocate --dest-pool vm-images-ec62 --source-pool vm-images --dry-run
+cloudstack-rbd-migrate relocate --dest-pool vm-images-ec62 --source-pool vm-images --yes --keep-going
+cloudstack-rbd-migrate relocate --dest-pool vm-images-ec62 --vm <name|uuid> --live
+```
+
+Each run writes a journal and a live `status.txt`
+(`watch -n2 cat /var/log/cloudstack-rbd-migrate/status.txt`).
+
+What it will and won't do:
+
+- **One row per UPDATE.**  The only write to the CloudStack DB is
+  `UPDATE volumes SET pool_id, last_pool_id`.  Its WHERE clause matches the
+  volume's id, uuid, path, pool, attached VM, state and not-removed, all
+  re-read just before the move.  It commits only if exactly one row changed.
+  `--dry-run` runs the same WHERE as a count for every planned volume and
+  refuses if any doesn't match exactly one row.
+- **Project and Kubernetes VMs are protected.**  They are listed
+  (`--list-protected`) but only moved one per run, named with `--vm`.
+  Everything else is treated as a developer VM that may be stopped and moved
+  in bulk.
+- **Snapshots block a move** unless `--delete-snapshots` is given.  That flag
+  deletes the VM and volume snapshots through the CloudStack API first, never
+  touches protected VMs, and `--dry-run` lists what it would delete.
+- **Template clones are flattened** (when they have no snapshots), so they
+  stop depending on a template copy in the old pool.  Then they are
+  `rbd sparsify`'d to give back the zero-filled objects flattening creates.
+- **Downtime.**  By default the VM is stopped for the whole copy (measured at
+  about 1.2 GB/s end to end).  With `--live` it is stopped only long enough to
+  link the image and repoint the row (about 15 s plus boot), then started on
+  the destination image while `rbd migration execute` copies underneath it.
+  Until the copy finishes, librbd reads through to the old image for anything
+  not yet copied.
+- **Failure handling.**  Any failure before the VM is started on the new image
+  aborts the migration and checks that the source is back exactly as it was.
+  With `--live`, a failure after the VM has started is never aborted: abort
+  would discard what the VM has written.  The VM keeps running and the message
+  gives the `rbd migration execute` / `commit` commands to finish by hand.  If
+  an abort itself fails, the VM is left stopped and the run says so.
+
+Its tests run without Ceph or a database: `python3 tests/test_cloudstack_rbd_migrate.py`.
 
 ## Troubleshooting / Research
 
