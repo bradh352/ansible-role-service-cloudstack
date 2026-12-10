@@ -61,6 +61,11 @@ database is always `cloud_usage`.  There is no ability to change these.
 
 ### Variables used only by KVM hypervisor nodes
 
+- `cloudstack_agent_guest_network_device`: `guest.network.device` in
+  `agent.properties`. Default empty, which leaves the value
+  `cloudstack-setup-agent` wrote when the host was added. The agent won't start
+  if this names neither a bridge nor a device, so set it before removing that
+  device.
 - `cloudstack_agent_workers`: Size of the agent's request-handler pool
   (`workers` in `agent.properties`). Default 30. The CloudStack package default
   is 5, which is small enough that one blocked libvirt call can consume every
@@ -79,6 +84,17 @@ database is always `cloud_usage`.  There is no ability to change these.
   5 x 5 = 30s). The agent connects over a local unix socket, so this is not
   detecting network partitions — it only decides how long a busy agent event
   loop may go unanswered before libvirtd closes the connection.
+
+- `cloudstack_rados_osd_op_timeout` / `cloudstack_rados_mon_op_timeout`: bound a
+  single Ceph operation, in seconds (`rados.osd.op.timeout` and
+  `rados.mon.op.timeout` in `agent.properties`). Both default to 0, which leaves
+  the option unset and keeps the librados behaviour of waiting forever. They
+  limit ONE operation and not a whole request, so a long running copy or flatten
+  is many operations that are each well inside the limit. An operation that never
+  completes parks the agent thread that issued it, and since the agent runs a
+  host's storage commands in sequence, everything queued behind it stops too.
+  60 and 30 are reasonable on a healthy cluster. Requires the agent-side support in
+  apache/cloudstack#14199; older agents ignore the keys.
 
 These three must satisfy
 `libvirt_max_workers > libvirt_max_client_requests > cloudstack_agent_workers`;
