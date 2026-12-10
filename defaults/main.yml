@@ -37,6 +37,22 @@ cloudstack_drs_algorithm: "balanced"
 # firstfitleastconsumed.  "balancedweighted" needs apache/cloudstack#14109
 # (milestone 24.0).
 cloudstack_vm_allocation_algorithm: ""
+#
+# drs.imbalance -- DRS migrates when a cluster's imbalance is above 1 minus
+# this, so higher migrates sooner (1.0 allows no imbalance). Stock is 0.4.
+cloudstack_drs_imbalance: "0.75"
+
+# Install and run the usage server (cloudstack-usage) and set
+# enable.usage.server. Turn it off if nothing reads usage records: its
+# cloud_usage tables grow without bound. With it off the package is removed (not
+# purged), but the cloud_usage database is still created, since schema upgrades
+# need it.
+cloudstack_usage_enabled: true
+
+# Other global settings, as a list of {key, val, optional}. optional: true
+# skips a setting the management server does not have (one added by a newer
+# build); without it, a setting the server does not have fails the play.
+cloudstack_extra_config: []
 
 # VM-tier memory protection reconciler (see tasks/cloudstack-vm-protect.yml).
 # On a KVM host under memory pressure, reclaim and the OOM killer hit every VM

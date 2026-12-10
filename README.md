@@ -159,6 +159,31 @@ more makes the failure *likelier*, which is the trap the stock 5/5 pair sets.
   Setting either to a value the management server does not recognise makes
   `cmk update configuration` fail the play, so leave them at stock unless the
   deployment runs a build carrying those patches.
+- `cloudstack_drs_imbalance`: `drs.imbalance`. Default `0.75`. DRS migrates
+  when a cluster's imbalance is above 1 minus this, so a higher value migrates
+  sooner; `1.0` allows no imbalance. CloudStack's own default is `0.4`.
+- `cloudstack_usage_enabled`: Install and run the usage server
+  (`cloudstack-usage`), and set `enable.usage.server` to match. Default
+  `true`. `false` removes the package from the management servers (without
+  purging: its conffiles are links into `/etc/cloudstack/management`). The
+  `cloud_usage` database and its grants are created either way: the management
+  server's schema upgrades alter its tables, so an upgrade fails without it.
+- `cloudstack_extra_config`: Other global settings, as a list of `key`, `val`
+  and optional `optional`. Default empty. A setting the management server does
+  not have fails the play, so a misspelt name doesn't go unnoticed. With
+  `optional: true` it's skipped instead, for a setting that only exists in some
+  builds:
+  ```yaml
+  cloudstack_extra_config:
+    - { key: "max.account.cpus", val: "192" }
+    - { key: "vm.ha.restart.consider.last.host", val: "false", optional: true }
+  ```
+  As with the role's own settings, a change restarts the management servers.
+
+The role also sets `indirect.agent.lb.algorithm` to `roundrobin` and
+`indirect.agent.lb.check.interval` to `300`, so agents spread over the
+management servers in `host` and move back to their preferred one (only when
+idle) after it restarts.
 
 #### TLS related variables
 

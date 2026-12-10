@@ -120,9 +120,12 @@
     - { key: "kvm.auto.convergence", val: "true" }
     - { key: "kvm.storage.pool.io.policy", val: "io_uring" }
     - { key: "drs.algorithm", val: "{{ cloudstack_drs_algorithm }}" }
+    # Must match whether the role installs the usage server; with it on and no
+    # usage server running, the management server raises usage alerts.
+    - { key: "enable.usage.server", val: "{{ 'true' if cloudstack_usage_enabled | bool else 'false' }}" }
     - { key: "drs.automatic.enable", val: "true" }
     - { key: "drs.automatic.interval", val: "60" }
-    - { key: "drs.imbalance", val: "0.75" }
+    - { key: "drs.imbalance", val: "{{ cloudstack_drs_imbalance }}" }
     - { key: "drs.max.migrations", val: "50" }
     # Only meaningful for the "condensed" algorithm.
     - { key: "drs.imbalance.condensed.skip.threshold", val: "0.95" }
@@ -138,6 +141,8 @@
     - { key: "vpc.max.networks", val: "21" } # This is actually a KVM limit due to the PCI bus, past this we get failures
     - { key: "mem.overprovisioning.factor", val: "{{ cloudstack_mem_overprovision }}" }
     - { key: "custom.diskoffering.size.max", val: "10240" }
+    # CKS control-node user data is close to the 32 KiB default (limit is after base64)
+    - { key: "vm.userdata.max.length", val: "65536" }
     - { key: "storage.max.volume.size", val: "10240" }
     - { key: "vm.network.throttling.rate", val: "0" }
     - { key: "network.throttling.rate", val: "0" }
@@ -156,6 +161,23 @@
     - { key: "consoleproxy.url.domain", val: "*.{{ cloudstack_console_hostname }}" }
     - { key: "secstorage.ssl.cert.domain", val: "*.{{ cloudstack_ssvm_hostname }}" }
     - { key: "saml2.enabled", val: "{{ 'true' if cloudstack_saml_enable else 'false' }}" }
+    # Spread the agents over the management servers in "host" instead of
+    # every agent trying the first one first, and move them back to their
+    # preferred server (seconds) after one restarts. Without the check, the
+    # agents that failed over stay where they went. An agent only moves when
+    # it has no command in progress.
+    - { key: "indirect.agent.lb.algorithm", val: "roundrobin" }
+    - { key: "indirect.agent.lb.check.interval", val: "300" }
+  run_once: true
+
+# Site settings with no variable of their own (cloudstack_extra_config).
+- name: "Set extra configuration options"
+  ansible.builtin.include_tasks: "cloudstack-set-config.yml"
+  vars:
+    cmk_config_key: "{{ item.key }}"
+    cmk_config_val: "{{ item.val }}"
+    cmk_config_optional: "{{ item.optional | default(false) }}"
+  with_items: "{{ cloudstack_extra_config }}"
   run_once: true
 
 # Kept out of the list above so that an unset value leaves the setting
