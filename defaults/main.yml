@@ -94,6 +94,8 @@ cloudstack_saml_attr_email: "mail"
 cloudstack_saml_attr_group: "cn"
 cloudstack_saml_attr_group_members: "uniqueMember"
 cloudstack_saml_ignore_cloudstack_users:
+  - "admin"
+cloudstack_saml_ignore_projects: []
 # Days an account must stay disabled before it is deleted, destroying every VM
 # and volume it owns.  0 never deletes, which is the default: disabling is what
 # stops a departing user's resources being destroyed, and deletion is the
@@ -107,8 +109,6 @@ cloudstack_saml_max_disable_percent: 25
 # any percentage low enough to catch a bulk expiry also blocks routine deletion.
 # 0 disables.
 cloudstack_saml_max_delete_per_run: 5
-  - "admin"
-cloudstack_saml_ignore_projects: []
 cloudstack_saml_project_groups: []
 cloudstack_saml_admin_groups: []
 cloudstack_saml_network_groups: {}
